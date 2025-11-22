@@ -1,0 +1,25 @@
+# --- Paramètres RAG (Retrieval-Augmented Generation) ---
+
+# Section Embedding
+embeddings:
+  # Modèle Sentence-Transformer pour le calcul des embeddings
+  model_name: "intfloat/multilingual-e5-large"
+  # Dimensions de sortie pour ce modèle (nécessaire pour Faiss)
+  dimension: 1024
+
+# Section Index Vectoriel (FAISS)
+vector_index:
+  # Chemin vers le fichier JSONL contenant les chunks et les embeddings (sortie de build_corpus_jsonl.py)
+  corpus_jsonl_path: "data/chunks/standard/corpus_chunks.jsonl"
+  # Chemin où l'index Faiss sera sauvegardé
+  faiss_index_path: "data/faiss_index/standard_e5_large.faiss"
+  # Chemin où les métadonnées des chunks seront sauvegardées (pour lier les résultats de Faiss aux détails des chunks)
+  chunks_metadata_path: "data/faiss_index/standard_e5_large_metadata.json"
+
+# Section Modèle Génératif (LLM)
+generator:
+  # Modèle LLM à utiliser pour générer les réponses (ex: Llama3, Mixtral, etc.)
+  # Ceci sera utilisé pour l'application d'inférence (étape future)
+  model_id: "Nous utiliserons un modèle compatible localement."
+  # Longueur maximale de la réponse générée (en tokens)
+  max_tokens: 512

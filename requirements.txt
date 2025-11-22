@@ -1,0 +1,16 @@
+# --- Cœur IA & Tenseurs ---
+torch>=2.0.0
+numpy>=1.24.0
+
+# --- RAG & Embeddings ---
+sentence-transformers>=2.2.2
+faiss-cpu>=1.7.4 # <-- CORRECTION
+
+# --- Ingestion Moderne (pour le chunking intelligent) ---
+pdfplumber>=0.10.3
+pymupdf>=1.23.8
+
+# --- Utilitaires ---
+requests>=2.31.0
+tqdm>=4.66.0
+pandas>=2.0.0

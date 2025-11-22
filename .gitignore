@@ -1,0 +1,11 @@
+venv/
+__pycache__/
+*.pyc
+.env
+.DS_Store
+
+# Données lourdes (on ne versionne pas les PDF ni les vecteurs)
+data/sources/
+data/chunks/
+data/embeddings/
+mes_documents_historiques/
