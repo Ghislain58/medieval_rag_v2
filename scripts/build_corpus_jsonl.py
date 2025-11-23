@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 import json
 import uuid
-import yaml # Import de yaml
+import yaml
 from typing import Dict, Any, List
 
 # Ajouter src/ au PYTHONPATH
@@ -22,26 +22,137 @@ from medieval_rag.enrichment.entities import (
     enrich_chunk_record_with_entities,
 )
 
-# --- NOUVEAU : FONCTION DE CLASSIFICATION SIMPLIFIÉE ---
-def classify_document_theme(doc: Dict[str, Any]) -> str:
-    """
-    Attribue un thème basé sur la source ou le titre du document.
-    Ceci est une logique d'attribution simplifiée qui DOIT être remplacée
-    par une classification plus sophistiquée si nécessaire.
-    """
-    title = doc.get("title", "").lower()
-    source = doc.get("source", "").lower()
+# --- BLOC 1 : NOUVEAU DICTIONNAIRE DE CLASSIFICATION PAR MOT-CLÉ (11 THÈMES) ---
+CHUNK_THEME_THRESHOLD = 5
 
-    if "biologie" in title or "anthropologie" in title:
-        return "biologie"
-    if "sociologie" in title or "sociale" in title:
-        return "sociologie"
-    if "politique" in title or "gouvernement" in title:
-        return "politique"
+THEME_KEYWORDS = {
+    # 1. HISTOIRE_EGLISE_RELIGION (Fusionne Institutions, Cultes et Monachisme)
+    "EGLISE_RELIGION": [
+        "église", "églises", "ecclesia", "ecclesiae",
+        "évêque", "évêques", "episcopus", "episcopi",
+        "chapitre", "chanoine", "chanoines", "canonici",
+        "diocèse", "diocèses", "dioecesis", "archidiacre", "archidiaconi",
+        "monachisme", "moine", "moines", "monachus", "monachi",
+        "abbaye", "abbé", "abbates", "prieur", "prieuré", "prior", "prioratus",
+        "culte", "liturgie", "relique", "pèlerinage",
+        "sanctus", "sancti", "autel", "altare", "sacristie", "clergé", "curé",
+        "christianisme", "saint", "sainte", "ermite", "hérésie", "hérésies"
+    ],
+    # 2. HISTOIRE_POLITIQUE_GOUVERNEMENT (Centralise Pouvoir, Fisc, Administration)
+    "POLITIQUE_GOUVERNEMENT": [
+        "roi", "rois", "reine", "regnum", "monarchie",
+        "duché", "duc", "duchés", "comte", "comes", "vicomte", "vicecomes", "prince", "princes",
+        "seigneur", "seigneurs", "dominus", "dominii", "aristocratie", "lignage",
+        "pouvoir", "autorité", "administration", "gouvernement",
+        "charte", "chartes", "édit", "ordonnance", "capitulaire", "décret", "diplomatique",
+        "fisc", "trésor", "fiscalité royale", "prévôt", "bailli", "officier", "officials", "chancellerie"
+    ],
+    # 3. HISTOIRE_SOCIALE_DEMOGRAPHIE (Gestion des statuts, populations, habitat)
+    "SOCIALE_DEMOGRAPHIE": [
+        "famille", "familles", "lignage", "parenté", "maisonnée", "foyer",
+        "population", "démographie", "homme", "femme", "enfant",
+        "liberi homines", "servus", "servi", "serf", "serfs",
+        "colonus", "coloni", "tenancier", "tenanciers", "communauté", "villageois",
+        "habitat", "hameau", "village", "villa", "villae", "statut social", "hiérarchie"
+    ],
+    # 4. HISTOIRE_ECONOMIQUE_RURALE (Agriculture, Foncier, Redevances)
+    "ECONOMIQUE_RURALE": [
+        "mansus", "manse", "manses", "mansi",
+        "terra", "terres", "ager", "agri", "seigneurie foncière", "domaine", "dominical",
+        "vigne", "vin", "vignoble", "vinea", "vineae", "prairie", "pâturage", "silva", "forêt",
+        "récolte", "moisson", "vendange", "agriculture", "élevage", "paysan", "laboureur",
+        "cens", "census", "censum", "redevance", "dîme", "decima", "décimes",
+        "corvée", "corvées", "rente", "fermage", "commerce", "marché", "monnaie", "denier"
+    ],
+    # 5. HISTOIRE_TERRITOIRES_GEOGRAPHIE (Toponymie, Limites spatiales)
+    "TERRITOIRES_GEOGRAPHIE": [
+        "vicaria", "pagus", "comitatus", "terminus", "fines", "finibus",
+        "vicus", "territoire", "terroir", "contrée", "montagne", "rivière", "forêt", "colline",
+        "chemin", "via publica", "route", "limite", "frontière",
+        "toponymie", "toponyme", "lieu-dit", "localisation", "carte", "plan", "géographie", "pays"
+    ],
+    # 6. HISTOIRE_DROIT_JUSTICE (Lois, Procédures, Litiges)
+    "DROIT_JUSTICE": [
+        "justice", "tribunal", "tribunaux", "juridiction", "juridictions",
+        "procès", "procédure", "litige", "loi", "lois", "droit", "serment", "foedus", "fides",
+        "coutume", "consuetudo", "jugement", "sentence", "sententia",
+        "arbitrage", "médiation", "héritage", "succession", "testament",
+        "placitum", "curia", "judicium", "notaire", "instrument", "donation", "vente", "vidimus"
+    ],
+    # 7. BIOLOGIE_ANTHROPOLOGIE (Séparé de Social pour les études des corps/santé)
+    "BIOLOGIE_ANTHROPOLOGIE": [
+        "ossement", "ossements", "squelette", "squelettes", "anthropologie", "taille", "tailles",
+        "paléopathologie", "maladie", "maladies", "crâne", "crânes", "cimetière", "sépulture",
+        "analyse biologique", "restes humains", "santé", "médecine", "corps", "épidémie"
+    ],
+    # 8. GENEALOGIE_ONOMASTIQUE (Identité et Filation)
+    "GENEALOGIE_ONOMASTIQUE": [
+        "filius", "filia", "pater", "mater", "gens", "lignage", "parenté",
+        "nom de famille", "anthroponyme", "toponyme", "microtoponyme",
+        "Bertrannus", "Bertrandus", "variantes", "forma canonica",
+        "dénomination latine", "cognomina", "prénom", "surnom", "ascendance", "descendance"
+    ],
+    # 9. ARCHEOLOGIE_DE_TERRAIN (Méthode de fouille et mobilier)
+    "ARCHEOLOGIE_TERRAIN": [
+        "fouille", "sondage", "stratigraphie", "céramique", "mobilier archéologique",
+        "nécropole", "sépulture", "niveau archéologique", "phase d’occupation",
+        "tranchée", "couche", "structure", "datation", "site archéologique", "vestige", "sol"
+    ],
+    # 10. ARCHEOLOGIE_BATI_ARCHITECTURE (Analyse des structures, églises et châteaux)
+    "ARCHEOLOGIE_BATI_ARCHITECTURE": [
+        "nef", "choeur", "transept", "abside", "chapiteau", "pilier", "colonne",
+        "voûte", "arc", "arc doubleau", "contrefort", "arc-boutant", "tour", "clocher",
+        "portail", "maçonnerie", "appareil", "parement", "fondation", "élévation",
+        "roman", "gothique", "analyse du bâti", "château", "fortification", "enceinte", "mur", "toit"
+    ],
+    # 11. HISTOIRE_ART_ICONOGRAPHIE
+    "HISTOIRE_ART_ICONOGRAPHIE": [
+        "iconographie", "iconographique", "peinture murale", "fresque",
+        "sculpture", "statue", "chapiteau", "tympan", "frise", "vitrail", "verrière",
+        "ateliers", "maîtres", "style roman", "style gothique", "programme iconographique",
+        "art", "ornement", "artiste", "représentation", "imaginaire"
+    ],
+    # 12. HISTOIRE_ECRITURE_MEMOIRE_HISTORIOGRAPHIE (Nouveau, pour l'étude des sources elles-mêmes)
+    "ECRITURE_MEMOIRE_HISTORIOGRAPHIE": [
+        "charte", "acte", "diplomatique", "formule", "notum sit",
+        "ad futuram rei memoriam", "préambule", "prologue", "copie", "remaniement",
+        "authenticité", "rédacteur", "compilateur", "mémoire", "tradition",
+        "historiographie", "analyse des sources", "critique des sources", "paléographie", "scriptorium", "manuscrit", "codex", "chronique"
+    ]
+}
+
+# --- BLOC 2 : FONCTION DE CLASSIFICATION AU NIVEAU DU CHUNK (INCHANGÉ) ---
+def classify_chunk_theme(chunk_text: str) -> str:
+    """
+    Attribue un thème basé sur une analyse des mots-clés présents dans
+    un seul fragment de texte (chunk).
+    """
+    processed_text = chunk_text.lower()
+    # Initialisation avec tous les thèmes
+    theme_counts = {theme: 0 for theme in THEME_KEYWORDS}
+
+    # Comptage des occurrences de mots-clés par thème
+    for theme, keywords in THEME_KEYWORDS.items():
+        count = 0
+        for keyword in keywords:
+            # Compte le nombre d'occurrences pour chaque mot-clé
+            count += processed_text.count(keyword)
+        theme_counts[theme] = count
+    
+    # Trouver le thème avec le plus grand nombre d'occurrences
+    best_theme = "histoire_generale"
+    max_count = 0
+    
+    for theme, count in theme_counts.items():
+        if count > max_count:
+            max_count = count
+            best_theme = theme
         
-    # Thème par défaut si aucun mot-clé n'est trouvé
-    # CORRECTION : Utiliser un nom ASCII en minuscules pour la cohérence
-    return "histoire_generale"
+    # Le seuil minimum est de 5 pour qu'un thème spécialisé l'emporte
+    if max_count < CHUNK_THEME_THRESHOLD:
+        return "histoire_generale"
+    
+    return best_theme
 
 
 def main():
@@ -69,7 +180,9 @@ def main():
         
     use_entities = True
     
-    print("🚀 Construction du corpus JSONL (RAG enrichi avec THÈME)")
+    print("🚀 Construction du corpus JSONL (RAG enrichi avec CLASSIFICATION PAR CHUNK - V6)")
+    print(f"   -> Nombre de thèmes actifs : {len(THEME_KEYWORDS)} (+ histoire_generale)")
+    print(f"   -> Seuil de classification par chunk : {CHUNK_THEME_THRESHOLD}")
     print(f"📂 Dossiers PDF :")
     print(f"   - Local   : {local_pdf_dir}")
     print(f"   - Gallica : {gallica_pdf_dir}")
@@ -82,7 +195,6 @@ def main():
         try:
             lexicon = load_entity_lexicon(ROOT / "mes_documents_historiques" / "entity_lexicon_v3.json")
             
-            # Correction : gestion des cas où le lexique n'a pas été généré ou est vide
             if any(len(v) > 0 for v in lexicon.values()):
                 lexicon_patterns = _compile_lexicon_patterns(lexicon)
             
@@ -97,7 +209,6 @@ def main():
             print(f"⚠️ Erreur de chargement/compilation du lexique d'entités: {e}")
             use_entities = False
     
-    # CORRECTION ICI : Passer le nom du modèle
     model = load_embedding_model(model_name)
     embedder = Embedder(model)
     
@@ -111,35 +222,40 @@ def main():
     
     nb_docs = 0
     nb_chunks_total = 0
+    theme_distribution: Dict[str, int] = {} # Pour voir la répartition finale des thèmes
 
     with output_jsonl.open("w", encoding="utf-8") as f_out:
-        for doc in tqdm(documents_iterator, desc="Documents traités"):
+        document_list = list(documents_iterator)
+        total_documents = len(document_list)
+
+        for doc in tqdm(document_list, desc="Documents traités"):
             nb_docs += 1
             
-            # 1. Classification du document pour obtenir le thème
-            doc_theme = classify_document_theme(doc)
-            print(f"   -> Thème du document '{doc['doc_id']}' : {doc_theme}")
+            print(f"   ➡️ Découpage et classification par chunk pour document : {doc['doc_id']}")
 
-            # 2. Découpage en chunks
+            # 1. Découpage en chunks
             chunks = chunk_document(doc)
             
             if not chunks:
                 print(f"   ⚠️ Document ignoré : {doc['doc_id']} (aucun chunk n'a pu être créé)")
                 continue
 
-            # 3. FILTRAGE ROBUSTE et CONTRÔLE DE TYPE STRICT
+            # 2. Filtrage et Préparation pour l'Embedding
             texts_to_embed: List[str] = []
             valid_chunks = []
             
             for chunk in chunks:
                 raw_text = chunk.get("text")
                 
-                # Contrôle de type STRICT : s'assurer que c'est une chaîne non vide après strip
                 if isinstance(raw_text, str) and raw_text.strip():
+                    # Classification de chaque chunk ici
+                    chunk_theme = classify_chunk_theme(raw_text)
+                    chunk["theme"] = chunk_theme # Ajout du thème au dictionnaire de chunk
+                    theme_distribution[chunk_theme] = theme_distribution.get(chunk_theme, 0) + 1
+
                     texts_to_embed.append(raw_text)
                     valid_chunks.append(chunk)
                 else:
-                    # Log uniquement si le type n'est pas une chaîne ou si elle est vide
                     if raw_text is not None and not isinstance(raw_text, str):
                          print(f"   ⚠️ Type de chunk invalide (non-string) trouvé dans {doc['doc_id']}. Type: {type(raw_text)}")
                     
@@ -147,20 +263,18 @@ def main():
                 print(f"   ⚠️ Document ignoré : {doc['doc_id']} (chunks vides ou invalides après nettoyage)")
                 continue
             
-            # DEBUG : Afficher l'ID du document en cours avant l'appel critique
             print(f"   ➡️ Embedding de {len(texts_to_embed)} chunks pour document : {doc['doc_id']}")
                 
-            # 4. Embedding (AVEC try/except pour sauter le document fautif)
+            # 3. Embedding 
             try:
                 embeddings = embedder.embed_texts(texts_to_embed)
             except Exception as e:
-                 # Si l'erreur se reproduit ici, nous savons que le problème est dans texts_to_embed
                 print(f"❌ ERREUR D'EMBEDDING sur le document {doc['doc_id']} (Nombre de chunks: {len(texts_to_embed)}).")
                 print(f"   Erreur: {e}")
                 print("   Skipping ce document et continuant...")
-                continue # Passer au document suivant en cas d'échec
+                continue
 
-            # 5. Écriture du JSONL
+            # 4. Écriture du JSONL
             for chunk_idx, (chunk, emb) in enumerate(zip(valid_chunks, embeddings)):
                 record = {
                     "chunk_id": str(uuid.uuid4()),
@@ -174,8 +288,7 @@ def main():
                     "entities": None,
                     "year_min": None,
                     "year_max": None,
-                    # NOUVEAU CHAMP : Ajout du thème du document à chaque chunk
-                    "theme": doc_theme, 
+                    "theme": chunk["theme"], 
                     "embedding": emb, 
                 }
 
@@ -192,6 +305,11 @@ def main():
     print("\n✅ Terminé.")
     print(f"   Documents traités : {nb_docs}")
     print(f"   Chunks totaux     : {nb_chunks_total}")
+    print("\n📊 Distribution des thèmes (par chunk) :")
+    # Afficher la distribution des thèmes par ordre décroissant
+    sorted_distribution = sorted(theme_distribution.items(), key=lambda item: item[1], reverse=True)
+    for theme, count in sorted_distribution:
+        print(f"   - {theme.ljust(30)}: {count} chunks")
 
 
 if __name__ == "__main__":
